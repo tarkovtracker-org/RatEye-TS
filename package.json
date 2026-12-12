@@ -1,0 +1,31 @@
+{
+  "name": "@tarkovtracker/rateye-ts",
+  "version": "0.1.0",
+  "description": "Local item recognition for Escape from Tarkov inventory images",
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "exports": "./src/index.ts",
+  "files": [
+    "dist",
+    "src",
+    "LICENSE",
+    "THIRD-PARTY-NOTICES.txt"
+  ],
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "prepack": "pnpm run build"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3",
+    "vitest": "4.1.12"
+  }
+}
