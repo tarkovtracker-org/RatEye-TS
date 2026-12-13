@@ -3,6 +3,12 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to rebuild
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
@@ -10,16 +16,20 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24.22.3'
       - name: Verify version and build package
         run: |
-          test "$GITHUB_REF_NAME" = "v$(node -p 'require("./package.json").version')"
+          test "$RELEASE_TAG" = "v$(node -p 'require("./package.json").version')"
+          corepack enable pnpm
           corepack pnpm@11.14.0 install --frozen-lockfile
           corepack pnpm@11.14.0 test
           corepack pnpm@11.14.0 pack --pack-destination "$RUNNER_TEMP"
@@ -27,7 +37,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            "$RUNNER_TEMP/tarkovtracker-rateye-ts-${GITHUB_REF_NAME#v}.tgz" \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --title "RatEye-TS $GITHUB_REF_NAME" \
+          gh release create "$RELEASE_TAG" \
+            "$RUNNER_TEMP/tarkovtracker-rateye-ts-${RELEASE_TAG#v}.tgz" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "RatEye-TS $RELEASE_TAG" \
             --notes "Install the attached tarball for the browser recognition engine and its TypeScript declarations."
