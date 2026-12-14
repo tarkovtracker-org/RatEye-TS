@@ -486,6 +486,21 @@ describe('partial inventory evidence', () => {
     }
     add(index, 'long-name', source);
     const result = matchCell(features(query), index);
-    expect(result.matches[0]?.textScore).toBeGreaterThan(0.8);
+    expect(result.matches[0]?.score).toBeGreaterThan(0.65);
+  });
+  it('does not present an aligned prefix as a full label match', () => {
+    const index = createIconIndex();
+    const source = image(64, 64);
+    const query = image(64, 64);
+    for (const target of [source, query]) paintIcon(target, 3);
+    line(query, 1, 16, 10, 47, 24);
+    for (const x of [5, 6, 12, 20, 21, 29, 36, 43, 48]) {
+      line(source, x, 3, x, 10, 245);
+      line(query, x + 12, 3, x + 12, 10, 245);
+    }
+    add(index, 'long-prefix', source);
+    const best = matchCell(features(query), index).matches[0]!;
+    expect(best.score).toBeCloseTo(0.71);
+    expect(best.textScore).toBeLessThan(0.93);
   });
 });

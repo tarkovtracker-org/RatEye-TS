@@ -297,11 +297,11 @@ function scoreShortenedLabels(
     ]);
     for (const template of shortlist) {
       const match = scoreTemplate({ ...features, text: shifted }, down, template);
-      // Partial labels are suggestions. Keep the combined score below the
-      // host's strong-match threshold and preserve competing candidates.
+      // A shifted prefix can improve ranking, but cannot serve as independent
+      // full-label evidence. Hosts can also review textScore without score.
       if (match.textScore >= 0.65 && match.artScore >= 0.4)
         scored.push({
-          ...match,
+          ...scoreTemplate(features, lowered, template),
           score: Math.min(0.71, match.textScore * 0.75 + match.artScore * 0.25),
         });
     }
