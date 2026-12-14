@@ -59,8 +59,8 @@ export interface CellResult {
   margin: number;
 }
 const COARSE_KEEP = 25;
-const ART_WEIGHT = 0.35;
-const TEXT_WEIGHT = 0.65;
+const ART_WEIGHT = 0.5;
+const TEXT_WEIGHT = 0.5;
 const EMPTY_TEXT_INK = 0.01;
 /**
  * Empty slots measure under 2; dark items on downscaled screenshots measure 8 or more.
@@ -243,7 +243,11 @@ function scoreTemplate(
     rotated: template.rotated,
     artScore,
     textScore,
-    score: ART_WEIGHT * artScore + TEXT_WEIGHT * textScore,
+    // Give a clear label or art match partial credit when the other band is obscured.
+    score: Math.max(
+      ART_WEIGHT * artScore + TEXT_WEIGHT * textScore,
+      Math.max(artScore, textScore) >= 0.85 ? 0.75 * Math.max(artScore, textScore) : -1
+    ),
   };
 }
 function distinctMatches(matches: CellMatch[]): CellMatch[] {
@@ -263,6 +267,52 @@ function matchMargin(matches: CellMatch[]): number {
 function isEmpty(features: CellFeatures): boolean {
   return features.textInk < EMPTY_TEXT_INK && features.artContrast < EMPTY_ART_CONTRAST;
 }
+function shiftLabel(text: Float32Array, width: number, offset: number): Float32Array {
+  const shifted = new Float32Array(text.length);
+  for (let y = 0; y < textHeight(); y++) {
+    const start = y * width;
+    shifted.set(text.subarray(start + offset, start + width), start);
+  }
+  return shifted;
+}
+// Long right-aligned labels lose their suffix in narrow slots. Search
+// only plausible artwork, shifting the visible prefix back towards the left.
+// The four offsets cover a 2px tolerance on either side without a full OCR pass.
+function scoreShortenedLabels(
+  features: CellFeatures,
+  lowered: Float32Array,
+  templates: IconTemplate[],
+  scored: CellMatch[]
+): void {
+  const plausible = templates.filter(
+    (t) =>
+      t.shortName.length >= 8 && stashFeatureDot(features.artCoarse, t.features.artCoarse) >= 0.4
+  );
+  for (const offset of [4, 8, 12, 16]) {
+    const shifted = shiftLabel(features.text, features.textWidth, offset);
+    const down = shiftLabel(lowered, features.textWidth, offset);
+    const shortlist = new Set([
+      ...coarseShortlist({ ...features, text: shifted }, plausible, 'text'),
+      ...coarseShortlist({ ...features, text: down }, plausible, 'text'),
+    ]);
+    for (const template of shortlist) {
+      const match = scoreTemplate({ ...features, text: shifted }, down, template);
+      // A shifted prefix can improve ranking, but cannot serve as independent
+      // full-label evidence. Hosts can also review textScore without score.
+      if (match.textScore >= 0.65 && match.artScore >= 0.4)
+        scored.push({
+          ...scoreTemplate(features, lowered, template),
+          score: Math.min(0.71, match.textScore * 0.75 + match.artScore * 0.25),
+        });
+    }
+  }
+}
+/** Merge competing readings before measuring the margin so a close alternative
+ * from the original pixels remains visible to review. */
+export function rankMatches(scored: CellMatch[]): CellResult {
+  const matches = distinctMatches(scored.sort((a, b) => b.score - a.score));
+  return { empty: false, matches: matches.slice(0, 5), margin: matchMargin(matches) };
+}
 export function matchCell(features: CellFeatures, index: IconIndex): CellResult {
   assertCellFeatures(features);
   if (isEmpty(features)) return { empty: true, matches: [], margin: 0 };
@@ -275,7 +325,8 @@ export function matchCell(features: CellFeatures, index: IconIndex): CellResult 
     ...coarseShortlist({ ...features, text: lowered }, templates, 'text'),
   ]);
   const scored = [...coarse].map((template) => scoreTemplate(features, lowered, template));
+  if (features.slotsWide === 1 && !scored.some((m) => m.score >= 0.8))
+    scoreShortenedLabels(features, lowered, templates, scored);
   for (const match of scored) assertFinite(match.score);
-  const matches = distinctMatches(scored.sort((a, b) => b.score - a.score));
-  return { empty: false, matches: matches.slice(0, 5), margin: matchMargin(matches) };
+  return rankMatches(scored);
 }

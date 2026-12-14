@@ -80,11 +80,17 @@ function markRidge(
   canDouble: boolean
 ): void {
   if (!stats.neutral[p]!) return;
-  if (!separates(stats, p, p - step)) return;
-  if (separates(stats, p, p + step)) {
-    mask[p]! = 1;
+  // A bright hover fill can hide one side of a mid-grey divider. Keep
+  // these edges subject to the same run, lattice and closure checks.
+  const left = separates(stats, p, p - step);
+  const right = separates(stats, p, p + step);
+  if (left && right) {
+    mask[p] = 1;
     return;
   }
+  const shade = stats.brightness[p]!;
+  if ((left || right) && shade >= 65 && shade <= 125) mask[p] = 1;
+  if (!left) return;
   markDoubleRidge(stats, p, step, mask, canDouble);
 }
 function markDoubleRidge(
@@ -480,6 +486,7 @@ function coverage(
   return total ? hits / total : 0;
 }
 interface Lattice {
+  clippedRight: boolean;
   columns: number;
   rows: number;
   reach: number;
@@ -549,13 +556,18 @@ function createLattice(
 ): Lattice | undefined {
   const x = latticeAxis(columnPhase, pitch);
   const y = latticeAxis(rowPhase, pitch);
+  // A crop can end just before the last vertical line. Require the other
+  // three sides and allow only a divider-width loss at the right edge.
+  const missing = x.line(x.count + 1) - (width - 1);
+  const clipped = x.count >= 2 && missing > 0 && missing <= Math.ceil(pitch / 40);
   if (x.count < 1 || y.count < 1) return undefined;
   const lattice: Lattice = {
-    columns: x.count,
+    clippedRight: clipped,
+    columns: x.count + Number(clipped),
     rows: y.count,
     // 1px below 1080p, 2px at 1080p and 1440p, 3px at 4K.
     reach: Math.max(1, Math.round(pitch / 40)),
-    lineX: x.line,
+    lineX: (i) => (clipped && i > x.count ? width - 1 : x.line(i)),
     lineY: y.line,
     left: () => 0,
     top: () => 0,
@@ -563,6 +575,9 @@ function createLattice(
   const margin = Math.max(2, Math.round(pitch * 0.12));
   const left = leftEdges(vertical, width, height, lattice, margin);
   const top = topEdges(horizontal, width, height, lattice, margin);
+  if (clipped) {
+    for (let j = 0; j < lattice.rows; j++) left[j * (lattice.columns + 1) + lattice.columns] = 1;
+  }
   lattice.left = (i, j) => left[j * (lattice.columns + 1) + i]!;
   lattice.top = (i, j) => top[j * lattice.columns + i]!;
   return lattice;
@@ -633,6 +648,29 @@ function visibleSide(from: number, to: number, edge: (i: number) => number): boo
 }
 function closedGroup(group: Group, lattice: Lattice): boolean {
   const { i0, i1, j0, j1 } = group;
+  // A cursor can interrupt an internal divider. Only relax one side of a
+  // single slot when the opposite slot is bounded too.
+  if (
+    i0 === i1 &&
+    j0 === j1 &&
+    lattice.top(i0, j0) >= BORDER_COVERAGE &&
+    lattice.top(i0, j0 + 1) >= BORDER_COVERAGE
+  ) {
+    for (const neighbor of [i0 - 1, i0 + 1]) {
+      if (neighbor < 0 || neighbor >= lattice.columns) continue;
+      if (lattice.clippedRight && Math.max(neighbor, i0) === lattice.columns - 1) continue;
+      const divider = lattice.left(Math.max(neighbor, i0), j0);
+      if (
+        divider >= SEPARATOR_COVERAGE &&
+        divider < BORDER_COVERAGE &&
+        lattice.left(Math.min(neighbor, i0), j0) >= BORDER_COVERAGE &&
+        lattice.left(Math.max(neighbor, i0) + 1, j0) >= BORDER_COVERAGE &&
+        lattice.top(neighbor, j0) >= BORDER_COVERAGE &&
+        lattice.top(neighbor, j0 + 1) >= BORDER_COVERAGE
+      )
+        return true;
+    }
+  }
   return [
     visibleSide(i0, i1, (i) => lattice.top(i, j0)),
     visibleSide(i0, i1, (i) => lattice.top(i, j1 + 1)),
