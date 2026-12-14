@@ -1,7 +1,7 @@
 import { cellFeatures } from './features.js';
 import { detectFirMark, matchFirMark } from './firMark.js';
 import type { GridCell, RgbImage } from './grid.js';
-import { matchCell, type CellMatch, type IconIndex } from './matcher.js';
+import { matchCell, rankMatches, type CellMatch, type IconIndex } from './matcher.js';
 import { readStackCount, type StackCount } from './stackCount.js';
 
 export interface RegionRecognition {
@@ -34,7 +34,16 @@ export function recognizeRegion(
     rect.slotsWide,
     rect.slotsHigh
   );
-  const matched = matchCell(features, index);
+  let matched = matchCell(features, index);
+  // Keep the original for badge and stack reads. A grey item can resemble the
+  // hover fill, so retain both readings when computing the review margin.
+  const crop = matched.empty ? undefined : withoutHoverFill(image, rect);
+  if (crop) {
+    const { width, height, slotsWide, slotsHigh } = rect;
+    const clean = cellFeatures(crop, 0, 0, width, height, slotsWide, slotsHigh);
+    const alternative = matchCell(clean, index);
+    matched = rankMatches([...matched.matches, ...alternative.matches]);
+  }
   if (matched.empty) {
     return {
       empty: true,
@@ -53,4 +62,31 @@ export function recognizeRegion(
     fir,
     stack: stackValue(readStackCount(image, rect, fir && mark.lift <= 2)),
   };
+}
+
+// Highlighted slots have a broad mid-grey background behind the artwork.
+// Check coverage in the source before allocating a private RGB crop.
+function withoutHoverFill(image: RgbImage, rect: GridCell): RgbImage | undefined {
+  const { width, height } = rect;
+  let count = 0;
+  for (let y = 0; y < height; y++) {
+    let i = ((rect.y + y) * image.width + rect.x) * 3;
+    for (let x = 0; x < width; x++, i += 3) if (isHoverFill(image.data, i)) count++;
+  }
+  if (count <= width * height * 0.15) return;
+  const data = new Uint8Array(width * height * 3);
+  for (let y = 0; y < height; y++) {
+    const start = ((rect.y + y) * image.width + rect.x) * 3;
+    data.set(image.data.subarray(start, start + width * 3), y * width * 3);
+  }
+  for (let i = 0; i < data.length; i += 3) {
+    if (isHoverFill(data, i)) data.fill(35, i, i + 3);
+  }
+  return { width, height, data };
+}
+
+function isHoverFill(data: Uint8Array, i: number): boolean {
+  const min = Math.min(data[i]!, data[i + 1]!, data[i + 2]!);
+  const max = Math.max(data[i]!, data[i + 1]!, data[i + 2]!);
+  return min >= 85 && max <= 115 && max - min <= 15;
 }

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { recognizeRegion } from '../src/recognize.js';
 import { describe, expect, it } from 'vitest';
 import { cellFeatures, rotateClockwise } from '../src/features.js';
 import { detectGrid, type RgbImage } from '../src/grid.js';
@@ -384,5 +385,107 @@ describe('fail-closed numeric and allocation bounds', () => {
       })
     ).toThrow(RangeError);
     expect(destination.size).toBe(0);
+  });
+});
+
+describe('hovered inventory cells', () => {
+  it('keeps a complete divider when the inside is brighter than the grid', () => {
+    const target = grid(63);
+    const x = 8 + 5 * 63;
+    const y = 8 + 3 * 63;
+    line(target, x, y, x + 63, y + 63, 90);
+    line(target, x + 1, y + 1, x + 62, y + 62, 104);
+    expect(detectGrid(target).cells).toContainEqual({
+      x,
+      y,
+      width: 64,
+      height: 64,
+      slotsWide: 1,
+      slotsHigh: 1,
+    });
+  });
+
+  it('recovers the original artwork without changing screenshot bytes', () => {
+    const reference = image(64, 64, 35);
+    const hovered = image(64, 64, 99);
+    for (const target of [reference, hovered]) {
+      line(target, 11, 20, 42, 38, 60);
+      line(target, 33, 28, 52, 46, 160);
+      paintLabel(target);
+    }
+    const original = hovered.data.slice();
+    const index = createIconIndex();
+    add(index, 'original', reference);
+    const rect = { x: 0, y: 0, width: 64, height: 64, slotsWide: 1, slotsHigh: 1 };
+    const result = recognizeRegion(hovered, rect, index);
+    expect(result.candidates[0]?.artScore).toBeGreaterThan(0.99);
+    expect(hovered.data).toEqual(original);
+  });
+});
+
+describe('partial inventory evidence', () => {
+  it.each([63, 84])('keeps a final column missing only its divider at pitch %i', (pitch) => {
+    const source = grid(pitch);
+    const crop = croppedGrid(source, 0, 0, 10, 0);
+    const cells = detectGrid(crop).cells;
+    expect(cells).toHaveLength(45);
+    expect(cells.every((c) => c.x + c.width <= crop.width)).toBe(true);
+    expect(cells.some((c) => c.x + c.width === crop.width)).toBe(true);
+    const partial = croppedGrid(source, 0, 0, 8 + Math.floor(pitch / 2), 0);
+    expect(detectGrid(partial).cells).toHaveLength(39);
+  });
+
+  it('recovers adjacent slots with a partially occluded shared edge', () => {
+    const source = grid(84);
+    const x = 8 + 5 * 84;
+    const y = 8 + 3 * 84;
+    line(source, x, y + 40, x, y + 83, 24);
+    const cells = detectGrid(source).cells;
+    expect(cells.filter((c) => c.y === y && (c.x === x || c.x === x - 84))).toHaveLength(2);
+    line(source, x, y + 1, x, y + 83, 24);
+    expect(detectGrid(source).cells).toContainEqual({
+      x: x - 84,
+      y,
+      width: 169,
+      height: 85,
+      slotsWide: 2,
+      slotsHigh: 1,
+    });
+  });
+
+  it('keeps the runner-up from the unmodified crop when both readings fit', () => {
+    const index = createIconIndex();
+    const target = image(64, 64, 99);
+    const other = image(64, 64, 35);
+    for (const im of [target, other]) {
+      line(im, 11, 20, 42, 38, 60);
+      line(im, 33, 28, 52, 46, 160);
+      paintLabel(im);
+    }
+    add(index, 'grey', target);
+    add(index, 'dark', other);
+    const result = recognizeRegion(
+      target,
+      { x: 0, y: 0, width: 64, height: 64, slotsWide: 1, slotsHigh: 1 },
+      index
+    );
+    expect(result.margin).toBeLessThan(0.01);
+    expect(new Set(result.candidates.map((c) => c.itemId))).toEqual(new Set(['grey', 'dark']));
+  });
+
+  it('uses the visible prefix when the suffix drops off a narrow label', () => {
+    const index = createIconIndex();
+    const source = image(64, 64);
+    paintIcon(source, 3);
+    const query = image(64, 64);
+    paintIcon(query, 3);
+    line(query, 1, 16, 10, 47, 24);
+    for (const x of [5, 6, 12, 20, 21, 29, 36, 43, 48, 56]) {
+      line(source, x, 3, x, 10, 245);
+      if (x < 52) line(query, x + 12, 3, x + 12, 10, 245);
+    }
+    add(index, 'long-name', source);
+    const result = matchCell(features(query), index);
+    expect(result.matches[0]?.textScore).toBeGreaterThan(0.8);
   });
 });
