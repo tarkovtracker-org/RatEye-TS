@@ -14,6 +14,8 @@ import {
   type CellFeatures,
   type QuantisedVector,
 } from './features.js';
+import { visibleArtScore } from './lock.js';
+import { lowerText, realignText, TEXT_ROW_LIFT, TEXT_SHIFT_X, TEXT_SHIFT_Y } from './text.js';
 import { assertFinite, assertImage, assertSlots, assertVector } from './validation.js';
 import type { RgbImage } from './grid.js';
 export interface CatalogIcon {
@@ -68,65 +70,12 @@ const EMPTY_TEXT_INK = 0.01;
  * review, so the threshold sits near the empty end.
  */
 const EMPTY_ART_CONTRAST = 5;
-/**
- * In-game short names sit about two template pixels higher than in the Tarkov.dev icons the
- * templates come from (measured at 1080p and 1440p). Text is compared both as captured and
- * moved down by this much, each with a one-row search, and the better alignment counts.
- */
-const TEXT_ROW_LIFT = 2;
-const TEXT_SHIFT_X = 2;
-const TEXT_SHIFT_Y = 1;
 const sizeKey = (w: number, h: number) => `${w}x${h}`;
-/**
- * Moves a text map down by `rows`. The bottom rows drop off and the new top rows take the
- * blank-background level (the map minimum), so a label that only moves keeps its shape.
- */
-function lowerText(text: Float32Array, width: number, rows: number): Float32Array {
-  let background = Infinity;
-  for (const value of text) background = Math.min(background, value);
-  const out = new Float32Array(text.length).fill(Number.isFinite(background) ? background : 0);
-  out.set(text.subarray(0, text.length - rows * width), rows * width);
-  normaliseText(out);
-  return out;
-}
 function templateFeatures(image: RgbImage, w: number, h: number): CellFeatures {
   return cellFeatures(image, 0, 0, image.width, image.height, w, h);
 }
 function expectedSize(slots: number): number {
   return slots * TEMPLATE_SLOT_PX + 1;
-}
-function realignRow(
-  text: Float32Array,
-  fromWidth: number,
-  toWidth: number,
-  y: number,
-  out: Float32Array
-): void {
-  for (let x = 0; x < toWidth; x++) {
-    const sx = fromWidth - toWidth + x;
-    if (sx >= 0 && sx < fromWidth) out[y * toWidth + x]! = text[y * fromWidth + sx]!;
-  }
-}
-function recenterText(out: Float32Array): void {
-  let mean = 0;
-  for (const value of out) mean += value;
-  mean /= out.length;
-  for (let i = 0; i < out.length; i++) out[i]! -= mean;
-}
-function normaliseText(out: Float32Array): void {
-  recenterText(out);
-  let norm = 0;
-  for (const value of out) norm += value * value;
-  if (norm <= 0) return;
-  norm = Math.sqrt(norm);
-  for (let i = 0; i < out.length; i++) out[i]! /= norm;
-}
-/** Right-aligns a text map into a different width (cropping on the left). */
-function realignText(text: Float32Array, fromWidth: number, toWidth: number): Float32Array {
-  const out = new Float32Array(toWidth * textHeight());
-  for (let y = 0; y < textHeight(); y++) realignRow(text, fromWidth, toWidth, y, out);
-  normaliseText(out);
-  return out;
 }
 export function createIconIndex(): IconIndex {
   return { bySize: new Map(), size: 0 };
@@ -203,16 +152,12 @@ export function addCatalogIcon(index: IconIndex, item: CatalogIcon): boolean {
     addTemplate(index, item.height, item.width, rotatedTemplate(item, upright));
   return true;
 }
-function coarseShortlist(
-  features: CellFeatures,
+function shortlist(
   templates: IconTemplate[],
-  field: 'artCoarse' | 'text'
+  score: (template: IconTemplate) => number
 ): IconTemplate[] {
   return templates
-    .map((template) => ({
-      template,
-      score: stashFeatureDot(features[field], template.features[field]),
-    }))
+    .map((template) => ({ template, score: score(template) }))
     .sort((a, b) => b.score - a.score)
     .slice(0, COARSE_KEEP)
     .map(({ template }) => template);
@@ -230,9 +175,9 @@ function textScoreFor(text: Float32Array, width: number, template: IconTemplate)
 function scoreTemplate(
   features: CellFeatures,
   lowered: Float32Array,
-  template: IconTemplate
+  template: IconTemplate,
+  artScore: number
 ): CellMatch {
-  const artScore = stashFeatureDot(features.artFine, template.features.artFine);
   const textScore = Math.max(
     textScoreFor(features.text, features.textWidth, template),
     textScoreFor(lowered, features.textWidth, template)
@@ -282,26 +227,26 @@ function scoreShortenedLabels(
   features: CellFeatures,
   lowered: Float32Array,
   templates: IconTemplate[],
-  scored: CellMatch[]
+  scored: CellMatch[],
+  // Both ignore the padlock on locked cells, as the ordinary readings do.
+  { art, artwork }: Record<'art' | 'artwork', (template: IconTemplate) => number>
 ): void {
-  const plausible = templates.filter(
-    (t) =>
-      t.shortName.length >= 8 && stashFeatureDot(features.artCoarse, t.features.artCoarse) >= 0.4
-  );
+  const plausible = templates.filter((t) => t.shortName.length >= 8 && artwork(t) >= 0.4);
   for (const offset of [4, 8, 12, 16]) {
     const shifted = shiftLabel(features.text, features.textWidth, offset);
     const down = shiftLabel(lowered, features.textWidth, offset);
-    const shortlist = new Set([
-      ...coarseShortlist({ ...features, text: shifted }, plausible, 'text'),
-      ...coarseShortlist({ ...features, text: down }, plausible, 'text'),
+    const prefixes = new Set([
+      ...shortlist(plausible, (t) => stashFeatureDot(shifted, t.features.text)),
+      ...shortlist(plausible, (t) => stashFeatureDot(down, t.features.text)),
     ]);
-    for (const template of shortlist) {
-      const match = scoreTemplate({ ...features, text: shifted }, down, template);
+    for (const template of prefixes) {
+      const artScore = art(template);
+      const match = scoreTemplate({ ...features, text: shifted }, down, template, artScore);
       // A shifted prefix can improve ranking, but cannot serve as independent
       // full-label evidence. Hosts can also review textScore without score.
       if (match.textScore >= 0.65 && match.artScore >= 0.4)
         scored.push({
-          ...scoreTemplate(features, lowered, template),
+          ...scoreTemplate(features, lowered, template, artScore),
           score: Math.min(0.71, match.textScore * 0.75 + match.artScore * 0.25),
         });
     }
@@ -314,19 +259,35 @@ export function rankMatches(scored: CellMatch[]): CellResult {
   return { empty: false, matches: matches.slice(0, 5), margin: matchMargin(matches) };
 }
 export function matchCell(features: CellFeatures, index: IconIndex): CellResult {
+  return matchRegionFeatures(features, index, false);
+}
+export function matchRegionFeatures(
+  features: CellFeatures,
+  index: IconIndex,
+  locked: boolean
+): CellResult {
   assertCellFeatures(features);
   if (isEmpty(features)) return { empty: true, matches: [], margin: 0 };
   const lowered = lowerText(features.text, features.textWidth, TEXT_ROW_LIFT);
   const templates = index.bySize.get(sizeKey(features.slotsWide, features.slotsHigh)) ?? [];
+  const visible = locked ? visibleArtScore(features) : undefined;
+  const art = (t: IconTemplate) =>
+    visible ? visible(t.features.artFine) : stashFeatureDot(features.artFine, t.features.artFine);
+  // A padlock can displace the correct item from the ordinary coarse shortlist.
+  const artwork = visible
+    ? art
+    : (t: IconTemplate) => stashFeatureDot(features.artCoarse, t.features.artCoarse);
   // Text shortlists for both alignments, so a label that already lines up is never dropped.
   const coarse = new Set([
-    ...coarseShortlist(features, templates, 'artCoarse'),
-    ...coarseShortlist(features, templates, 'text'),
-    ...coarseShortlist({ ...features, text: lowered }, templates, 'text'),
+    ...shortlist(templates, artwork),
+    ...shortlist(templates, (t) => stashFeatureDot(features.text, t.features.text)),
+    ...shortlist(templates, (t) => stashFeatureDot(lowered, t.features.text)),
   ]);
-  const scored = [...coarse].map((template) => scoreTemplate(features, lowered, template));
+  const scored = [...coarse].map((template) =>
+    scoreTemplate(features, lowered, template, art(template))
+  );
   if (features.slotsWide === 1 && !scored.some((m) => m.score >= 0.8))
-    scoreShortenedLabels(features, lowered, templates, scored);
+    scoreShortenedLabels(features, lowered, templates, scored, { art, artwork });
   for (const match of scored) assertFinite(match.score);
   return rankMatches(scored);
 }

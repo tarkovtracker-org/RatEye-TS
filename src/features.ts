@@ -287,14 +287,15 @@ function textStrokes(
   normalise(vector);
   return { vector, ink: ink / vector.length };
 }
-function textFeature(
+export function textFeature(
   image: RgbImage,
   left: number,
   top: number,
   width: number,
   height: number,
   slotsHigh: number,
-  textWidth: number
+  textWidth: number,
+  gain = 1
 ) {
   const scale = (height - 1) / (slotsHigh * TEMPLATE_SLOT_PX);
   const sourceWidth = Math.min(width - 2, textWidth * scale);
@@ -307,6 +308,10 @@ function textFeature(
     textWidth,
     textHeight()
   );
+  if (gain !== 1)
+    band.forEach((value, i) => {
+      band[i] = Math.min(255, value * gain);
+    });
   return textStrokes(whitenessMap(band), textWidth);
 }
 /** Rectangle includes both border lines, width = slotsWide * pitch + 1. */

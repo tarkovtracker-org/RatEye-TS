@@ -24,6 +24,34 @@ Each catalog icon has an item ID, short name, slot width and height, and decoded
 
 Candidates are ordered by similarity and include separate artwork and short-name scores. Use the score margin and the available candidates for review. A true `fir` reports a visible Found in Raid checkmark, while false leaves FIR status unknown. A null `stack` means the region is empty or its quantity is unreadable. Hosts own capture, image decoding, catalog retrieval, review, and progress updates.
 
+For optional background evidence, pass `{ backgroundColors }` as the fourth argument to
+`recognizeRegion`, where `backgroundColors` is a read-only map of item IDs to upstream
+`backgroundColor` strings. A confidently observed dark blue background can put a strong
+blue candidate ahead of a yellow candidate on the existing shortlist. Candidates retain
+their original similarity scores, and color preserves the order of candidates with the
+same tint. Use `backgroundReranked` to require manual review when color separated a blue
+candidate from a yellow one, even if similarity already ranked blue first. Do so also when the host uses artwork or label scores on their own. In that case `margin`
+is zero. Missing metadata and inconclusive pixels fall back to similarity. Catalog
+metadata travels separately from feature vectors, so existing shards can be reused.
+
+Pass `{ lockOverlay: true }` to `recognizeRegion` to check for a centered padlock
+and diagonal stripes. This can be combined with `backgroundColors`. For square
+slots at least 48 pixels across, a detected overlay sets `result.lockOverlay`
+and restores label contrast before matching. The matcher compares visible art
+outside the padlock against same-size templates, including rotated ones, using
+existing version 2 shards. FIR and quantity use the original pixels. Keep the
+usual review rules for ambiguous candidates. A lock alone gives no identity
+or confidence bonus. A locked cell gets no second hover-cleaned reading,
+because the cleanup would also erase its dimmed label. Omit the option to retain the original behavior.
+
 The initial implementation comes from TarkovTracker’s stash scanner and includes MIT-licensed code adapted from Cultist Circle. See [LICENSE](LICENSE) and [third-party notices](THIRD-PARTY-NOTICES.txt). Native RatEye is the Windows accuracy reference. Compare both engines on the same labeled screenshots before changing recognition thresholds or adding new matching paths.
 
 Within TarkovTracker, run `pnpm --filter @tarkovtracker/rateye-ts test` and `pnpm --filter @tarkovtracker/rateye-ts build` from the workspace root. In a standalone checkout, run `pnpm install` and `pnpm test`. Run `pnpm pack` in the package directory to produce JavaScript and TypeScript declarations in an installable tarball.
+
+## Label-only matching
+
+`matchLabel(image, rect, templates)` reads only the short name at the top right of a region and
+compares it across template widths. Use it for items whose footprint differs from the catalog
+picture, and pass only templates of items that can change size. It returns every ID drawn with the
+winning label, or nothing when the reading is weak or another label is close. A result is a
+suggestion: keep it in manual review.
