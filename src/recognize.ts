@@ -4,13 +4,22 @@ import {
   type ObservedBackgroundColor,
   type ScanContext,
 } from './background.js';
-import { cellFeatures } from './features.js';
+import { hasLockOverlay } from './lock.js';
+import { cellFeatures, textFeature, type CellFeatures } from './features.js';
 import { detectFirMark, matchFirMark } from './firMark.js';
 import type { GridCell, RgbImage } from './grid.js';
-import { matchCell, rankMatches, type CellMatch, type IconIndex } from './matcher.js';
+import {
+  matchCell,
+  matchRegionFeatures,
+  rankMatches,
+  type CellMatch,
+  type IconIndex,
+} from './matcher.js';
 import { readStackCount, type StackCount } from './stackCount.js';
 
 export interface RegionRecognition {
+  /** The striped padlock correction was applied. This conveys no item identity. */
+  lockOverlay?: true;
   empty: boolean;
   candidates: CellMatch[];
   margin: number;
@@ -20,7 +29,7 @@ export interface RegionRecognition {
   stack: number | null;
   /** Confidently observed tint, if catalog context was supplied. */
   backgroundColor?: ObservedBackgroundColor;
-  /** Candidate order used tint evidence. Require manual review when true. */
+  /** Tint separated blue from yellow candidates. Require manual review when true. */
   backgroundReranked?: true;
 }
 
@@ -28,6 +37,14 @@ const stackValue = (count: StackCount): number | null => {
   if (count.kind === 'none') return 1;
   return count.kind === 'number' ? count.value : null;
 };
+
+// Restore the dimmed label before the normal white-stroke threshold.
+function restoreLabel(features: CellFeatures, image: RgbImage, rect: GridCell): void {
+  const { x, y, width, height, slotsHigh } = rect;
+  const label = textFeature(image, x, y, width, height, slotsHigh, features.textWidth, 1.8);
+  features.text = label.vector;
+  features.textInk = label.ink;
+}
 
 /** Recognize an item in an automatically detected or manually selected grid region. */
 export function recognizeRegion(
@@ -45,10 +62,13 @@ export function recognizeRegion(
     rect.slotsWide,
     rect.slotsHigh
   );
-  let matched = matchCell(features, index);
+  const locked = context?.lockOverlay === true && hasLockOverlay(image, rect);
+  if (locked) restoreLabel(features, image, rect);
+  let matched = matchRegionFeatures(features, index, locked);
   // Keep the original for badge and stack reads. A grey item can resemble the
-  // hover fill, so retain both readings when computing the review margin.
-  const crop = matched.empty ? undefined : withoutHoverFill(image, rect);
+  // hover fill, so retain both readings when computing the review margin. A locked
+  // cell keeps one reading: its dimmed label falls in the same grey range.
+  const crop = locked || matched.empty ? undefined : withoutHoverFill(image, rect);
   if (crop) {
     const { width, height, slotsWide, slotsHigh } = rect;
     const clean = cellFeatures(crop, 0, 0, width, height, slotsWide, slotsHigh);
@@ -71,6 +91,7 @@ export function recognizeRegion(
   const fir = detectFirMark(image, rect, mark);
   return {
     empty: false,
+    ...(locked && { lockOverlay: true as const }),
     candidates: ranked.matches,
     margin: ranked.margin,
     ...(backgroundColor && { backgroundColor }),

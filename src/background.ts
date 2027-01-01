@@ -1,8 +1,11 @@
 import type { GridCell, RgbImage } from './grid.js';
-import type { CellResult } from './matcher.js';
+import type { CellMatch, CellResult } from './matcher.js';
 
-/** Optional catalog metadata keyed by item ID, independent of serialized feature vectors. */
+/** Optional recognition settings, independent of serialized feature vectors. */
 export interface ScanContext {
+  /** Correct dim labels and occluded artwork on striped, padlocked cells. */
+  lockOverlay?: boolean;
+  /** Catalog background colors keyed by item ID. */
   backgroundColors?: ReadonlyMap<string, string>;
 }
 
@@ -51,8 +54,14 @@ export function observeBackground(
   return 'blue';
 }
 
-function canChallenge(score: number, artScore: number, bestScore: number): boolean {
-  return artScore >= 0.93 && score >= 0.5 && bestScore - score <= 0.08;
+/**
+ * The art and label blend the tint thresholds were measured with. `score` is not used: clear
+ * art alone earns partial credit there, and art is exactly what color variants share.
+ */
+const blend = ({ artScore, textScore }: CellMatch): number => 0.35 * artScore + 0.65 * textScore;
+
+function canChallenge(match: CellMatch, best: CellMatch): boolean {
+  return match.artScore >= 0.93 && blend(match) >= 0.5 && blend(best) - blend(match) <= 0.08;
 }
 
 export function rerankBlueBackground(
@@ -62,18 +71,20 @@ export function rerankBlueBackground(
   const best = result.matches[0];
   // Preserve decisive readings. Yellow is the conflicting catalog color
   // validated against the blue screenshot fixture.
-  if (!best || best.score >= 0.72 || best.textScore >= 0.93) return result;
+  if (!best || blend(best) >= 0.72 || best.textScore >= 0.93) return result;
   const kinds = result.matches.map((match) => {
     const color = colors.get(match.itemId);
-    if (color === 'blue' && canChallenge(match.score, match.artScore, best.score)) return 'blue';
+    if (color === 'blue' && canChallenge(match, best)) return 'blue';
     return color === 'yellow' ? 'yellow' : undefined;
   });
   const blue = result.matches.filter((_, i) => kinds[i] === 'blue');
   const yellow = result.matches.filter((_, i) => kinds[i] === 'yellow');
+  // Only a qualified blue against a yellow is tint evidence. It counts even when similarity
+  // already ranks blue first, so hosts still review it and can set the yellow aside.
+  if (!blue.length || !yellow.length) return result;
   const ordered = [...blue, ...yellow];
   let next = 0;
   const matches = result.matches.map((match, i) => (kinds[i] ? ordered[next++]! : match));
-  if (matches.every((match, i) => match === result.matches[i])) return result;
   // Preserve raw scores and within-color ordering. Color contributes no review margin.
   return { ...result, matches, margin: 0 };
 }

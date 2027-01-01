@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { addCatalogIcon, createIconIndex, recognizeRegion, type RgbImage } from '../src/index.js';
 import { rotateClockwise } from '../src/features.js';
+import { rerankBlueBackground } from '../src/background.js';
 
 function icon(left: number[], right = left, width = 64): RgbImage {
   const height = 64;
@@ -96,6 +97,17 @@ describe('optional background evidence', () => {
   ])('preserves the baseline for uncertain or unsupported strips %j / %j', (left, right) => {
     const image = icon(left, right);
     expect(scan(image)).toEqual(scan(image, false));
+  });
+
+  it('flags tint evidence even when blue already ranks first', () => {
+    const image = icon(blue);
+    const ranked = scan(image).candidates;
+    const again = rerankBlueBackground(
+      { empty: false, matches: ranked, margin: 0.1 },
+      backgroundColors
+    );
+    expect(again.matches).toEqual(ranked);
+    expect(again.margin).toBe(0);
   });
 
   it('uses side evidence on a rotated multi-slot item', () => {

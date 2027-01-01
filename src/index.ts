@@ -11,6 +11,7 @@ export {
   textWidthFor,
   type CellFeatures,
 } from './features.js';
+export { matchLabel, type LabelMatch, type LabelTemplate } from './label.js';
 export { detectGrid, type GridCell, type GridDetection, type RgbImage } from './grid.js';
 export {
   addCatalogIcon,
