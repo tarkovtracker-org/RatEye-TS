@@ -1,3 +1,9 @@
+import {
+  observeBackground,
+  rerankBlueBackground,
+  type ObservedBackgroundColor,
+  type ScanContext,
+} from './background.js';
 import { cellFeatures } from './features.js';
 import { detectFirMark, matchFirMark } from './firMark.js';
 import type { GridCell, RgbImage } from './grid.js';
@@ -12,6 +18,10 @@ export interface RegionRecognition {
   fir: boolean;
   /** One for a clear corner with no count, null when empty or unreadable. */
   stack: number | null;
+  /** Confidently observed tint, if catalog context was supplied. */
+  backgroundColor?: ObservedBackgroundColor;
+  /** Candidate order used tint evidence. Require manual review when true. */
+  backgroundReranked?: true;
 }
 
 const stackValue = (count: StackCount): number | null => {
@@ -23,7 +33,8 @@ const stackValue = (count: StackCount): number | null => {
 export function recognizeRegion(
   image: RgbImage,
   rect: GridCell,
-  index: IconIndex
+  index: IconIndex,
+  context?: ScanContext
 ): RegionRecognition {
   const features = cellFeatures(
     image,
@@ -53,12 +64,17 @@ export function recognizeRegion(
       stack: null,
     };
   }
+  const colors = context?.backgroundColors;
+  const backgroundColor = colors?.size ? observeBackground(image, rect) : undefined;
+  const ranked = backgroundColor && colors ? rerankBlueBackground(matched, colors) : matched;
   const mark = matchFirMark(image, rect);
   const fir = detectFirMark(image, rect, mark);
   return {
     empty: false,
-    candidates: matched.matches,
-    margin: matched.margin,
+    candidates: ranked.matches,
+    margin: ranked.margin,
+    ...(backgroundColor && { backgroundColor }),
+    ...(ranked !== matched && { backgroundReranked: true }),
     fir,
     stack: stackValue(readStackCount(image, rect, fir && mark.lift <= 2)),
   };
