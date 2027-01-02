@@ -127,3 +127,34 @@ describe('stack count reading', () => {
     expect(readStackCount(image, cell)).toEqual({ kind: 'unclear' });
   });
 });
+
+function currency(text: string) {
+  const { image, cell } = cellImage(84);
+  paintCount(image, 84, text);
+  for (let i = 0; i < image.data.length; i += 3) {
+    if (image.data[i] === 230) image.data.set([143, 183, 2], i);
+  }
+  return { image, cell };
+}
+describe('green currency ink', () => {
+  it.each(['12', '242', '4224224'])('reads a complete %s only when requested', (text) => {
+    const { image, cell } = currency(text);
+    expect(readStackCount(image, cell)).not.toEqual({ kind: 'number', value: Number(text) });
+    expect(readStackCount(image, cell, false, true)).toEqual({
+      kind: 'number',
+      value: Number(text),
+    });
+  });
+  it.each(['8', '12/12', '12 412', '422422422', '012'])('refuses %s', (text) => {
+    const { image, cell } = currency(text);
+    expect(readStackCount(image, cell, false, true)).toEqual({ kind: 'unclear' });
+  });
+  it('does not drop a fragment before a number or parse a green border', () => {
+    const { image, cell } = currency('12');
+    image.data.set([143, 183, 2], (74 * image.width + 10) * 3);
+    expect(readStackCount(image, cell, false, true)).toEqual({ kind: 'unclear' });
+    const other = currency('');
+    for (let y = 65; y < 83; y++) other.image.data.set([143, 183, 2], (y * 85 + 83) * 3);
+    expect(readStackCount(other.image, other.cell, false, true)).toEqual({ kind: 'unclear' });
+  });
+});

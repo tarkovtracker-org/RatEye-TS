@@ -504,3 +504,28 @@ describe('partial inventory evidence', () => {
     expect(best.textScore).toBeLessThan(0.93);
   });
 });
+
+it('recovers a clipped grid row only with a continuous viewport frame and an opt-in', () => {
+  const pitch = 84;
+  const target = grid(pitch);
+  const x = 8 + pitch * 4;
+  const y = 8 + pitch * 4;
+  const right = 8 + pitch * 8;
+  const bottom = 8 + pitch * 6;
+  line(target, x + 1, y + 1, right - 1, bottom, 24);
+  line(target, x, bottom - 12, right, bottom - 12, 155);
+  const clipped = () =>
+    detectGrid(target, { clippedBottom: true }).cells.filter((c) => c.clippedBottom);
+  expect(detectGrid(target).cells.some((c) => c.clippedBottom)).toBe(false);
+  expect(clipped()).toContainEqual({
+    x,
+    y,
+    width: 4 * pitch + 1,
+    height: pitch * 2 + 1,
+    slotsWide: 4,
+    slotsHigh: 2,
+    clippedBottom: true,
+  });
+  line(target, x, bottom - 12, right, bottom - 12, 24);
+  expect(clipped()).toEqual([]);
+});

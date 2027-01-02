@@ -3,6 +3,10 @@ import type { CellMatch, CellResult } from './matcher.js';
 
 /** Optional recognition settings, independent of serialized feature vectors. */
 export interface ScanContext {
+  /** Retry ambiguous art with visible edges, fine detail or a complete word. */
+  checkDetails?: boolean;
+  /** Only these items can have green amounts. */
+  currencyIds?: ReadonlySet<string>;
   /** Correct dim labels and occluded artwork on striped, padlocked cells. */
   lockOverlay?: boolean;
   /** Retry the art of a poorly fitting first reading at smaller and offset placements. */
@@ -51,8 +55,7 @@ export function observeBackground(
     return undefined;
   // Stay inside the frame, below the label and above the count/FIR badge.
   // Both sides must agree. This rejects one-sided occlusion and most artwork.
-  if (blueSideShare(image, rect, 0) < 0.8 || blueSideShare(image, rect, 1) < 0.8)
-    return undefined;
+  if (blueSideShare(image, rect, 0) < 0.8 || blueSideShare(image, rect, 1) < 0.8) return undefined;
   return 'blue';
 }
 
@@ -89,4 +92,26 @@ export function rerankBlueBackground(
   const matches = result.matches.map((match, i) => (kinds[i] ? ordered[next++]! : match));
   // Preserve raw scores and within-color ordering. Color contributes no review margin.
   return { ...result, matches, margin: 0 };
+}
+
+// The wishlist frame lights both vertical edges cyan. The ordinary dark blue
+// item background is nearly uniform, without the bright inner rim.
+export function hasWishlistFrame(image: RgbImage, rect: GridCell): boolean {
+  const pitch = (rect.width - 1) / rect.slotsWide;
+  if (pitch < 60) return false;
+  return [0, 1].every((side) => {
+    let bright = 0;
+    for (let step = 0; step < 16; step++) {
+      const y = rect.y + Math.round((rect.height - 1) * (0.25 + step / 30));
+      const edge = rect.x + side * (rect.width - 1);
+      const hits = [1, 2, 3].some((depth) => {
+        const x = edge + (1 - 2 * side) * depth;
+        const i = (image.width * y + x) * 3;
+        const [r, g, b] = [image.data[i]!, image.data[i + 1]!, image.data[i + 2]!];
+        return b >= 60 && g - r >= 22 && b - g >= 4;
+      });
+      if (hits) bright++;
+    }
+    return bright >= 12;
+  });
 }

@@ -17,7 +17,8 @@ import {
 import { visibleArtScore } from './lock.js';
 import { lowerText, realignText, TEXT_ROW_LIFT, TEXT_SHIFT_X, TEXT_SHIFT_Y } from './text.js';
 import { assertFinite, assertImage, assertSlots, assertVector } from './validation.js';
-import type { RgbImage } from './grid.js';
+import { seasonSuffix } from './stackCount.js';
+import type { GridCell, RgbImage } from './grid.js';
 export interface CatalogIcon {
   id: string;
   shortName: string;
@@ -194,10 +195,7 @@ function scoreTemplate(
 /** A clear label or art match earns partial credit when the other band is obscured. */
 export function combinedScore(artScore: number, textScore: number): number {
   const best = Math.max(artScore, textScore);
-  return Math.max(
-    ART_WEIGHT * artScore + TEXT_WEIGHT * textScore,
-    best >= 0.85 ? 0.75 * best : -1
-  );
+  return Math.max(ART_WEIGHT * artScore + TEXT_WEIGHT * textScore, best >= 0.85 ? 0.75 * best : -1);
 }
 function distinctMatches(matches: CellMatch[]): CellMatch[] {
   const seen = new Set<string>();
@@ -268,13 +266,14 @@ export function matchCell(features: CellFeatures, index: IconIndex): CellResult 
 export function matchRegionFeatures(
   features: CellFeatures,
   index: IconIndex,
-  locked: boolean
+  locked: boolean,
+  frame = false
 ): CellResult {
   assertCellFeatures(features);
   if (isEmpty(features)) return { empty: true, matches: [], margin: 0 };
   const lowered = lowerText(features.text, features.textWidth, TEXT_ROW_LIFT);
   const templates = index.bySize.get(sizeKey(features.slotsWide, features.slotsHigh)) ?? [];
-  const visible = locked ? visibleArtScore(features) : undefined;
+  const visible = locked || frame ? visibleArtScore(features, frame) : undefined;
   const art = (t: IconTemplate) =>
     visible ? visible(t.features.artFine) : stashFeatureDot(features.artFine, t.features.artFine);
   // A padlock can displace the correct item from the ordinary coarse shortlist.
@@ -294,4 +293,19 @@ export function matchRegionFeatures(
     scoreShortenedLabels(features, lowered, templates, scored, { art, artwork });
   for (const match of scored) assertFinite(match.score);
   return rankMatches(scored);
+}
+export function matchSeasonLabel(image: RgbImage, rect: GridCell, index: IconIndex) {
+  const { x, y, width, height, slotsWide, slotsHigh } = rect;
+  const f = cellFeatures(image, x, y, width, height, slotsWide, slotsHigh);
+  const suffix = seasonSuffix(image, rect);
+  if (!suffix) return;
+  const offset = suffix.offset;
+  const moved = new Float32Array(f.text.length).fill(Math.min(...f.text));
+  for (let y = 0; y < textHeight(); y++) {
+    const start = y * f.textWidth;
+    moved.set(f.text.subarray(start, start + f.textWidth - offset), start + offset);
+  }
+  const text = realignText(moved, f.textWidth, f.textWidth);
+  const result = matchCell({ ...f, text }, index);
+  return { season: suffix.season, ...result };
 }

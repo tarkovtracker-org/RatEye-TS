@@ -103,7 +103,10 @@ function scoreAt(patch: Float64Array, left: number, top: number): number {
     energy += value * value;
   });
   if (Math.sqrt(energy / DISC.length) < MIN_CONTRAST) return 0;
-  return dot / Math.sqrt(energy);
+  const plain = dot / Math.sqrt(energy);
+  if (top < SEARCH_HEIGHT - MARK_TOP - 1 || plain < 0.35 || plain >= FIR_SCORE) return plain;
+  const arcScore = exposedScore(at);
+  return arcScore >= 0.85 ? arcScore : plain;
 }
 export interface FirMarkMatch {
   /** Best normalised correlation with the mark. */
@@ -133,4 +136,20 @@ export function detectFirMark(
   match: FirMarkMatch = matchFirMark(image, cell)
 ): boolean {
   return (cell.height - 1) / cell.slotsHigh >= MIN_SLOT_PX && match.score >= FIR_SCORE;
+}
+
+// A bright icon beneath the upper left of the translucent ring can swamp its
+// contrast. The arc facing the corner and the tip of the tick stay exposed.
+const exposed = DISC.filter(
+  (i) => Math.floor(i / MARK_WIDTH) >= MARK_HEIGHT / 2 || i % MARK_WIDTH >= MARK_WIDTH * 0.75
+);
+function centered(values: number[]) {
+  const mean = values.reduce((sum, v) => sum + v, 0) / values.length;
+  const residual = values.map((v) => v - mean);
+  const norm = Math.sqrt(residual.reduce((s, v) => s + v * v, 0));
+  return residual.map((v) => v / Math.max(norm, MIN_CONTRAST * Math.sqrt(values.length)));
+}
+const arc = centered(exposed.map((i) => MARK[i]!));
+function exposedScore(at: (i: number) => number) {
+  return centered(exposed.map(at)).reduce((sum, v, i) => sum + v * arc[i]!, 0);
 }

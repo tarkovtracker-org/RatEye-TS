@@ -38,7 +38,10 @@ function drawn(source: RgbImage, scale: number, dx: number, dy: number): RgbImag
       const sx = Math.round((x - center - dx) / scale + center);
       const sy = Math.round((y - center - dy) / scale + center);
       if (sx < 0 || sy < LABEL_ROWS || sx >= SIZE || sy >= SIZE) continue;
-      data.set(source.data.subarray((sy * SIZE + sx) * 3, (sy * SIZE + sx) * 3 + 3), (y * SIZE + x) * 3);
+      data.set(
+        source.data.subarray((sy * SIZE + sx) * 3, (sy * SIZE + sx) * 3 + 3),
+        (y * SIZE + x) * 3
+      );
     }
   }
   return withLabel({ width: SIZE, height: SIZE, data });
@@ -128,4 +131,28 @@ describe('icons drawn smaller or off-centre', () => {
     const items = { target, other };
     expect(scan(target, items)).toEqual(scan(target, items, false));
   });
+});
+
+it('removes a cyan edge glow without confusing identical art or changing the plain reading', () => {
+  const original = withLabel(art(37));
+  const image = { ...original, data: original.data.slice() };
+  for (let y = LABEL_ROWS; y < SIZE - 1; y++)
+    for (let dx = 1; dx <= 10; dx++) {
+      for (const x of [dx, SIZE - 1 - dx]) {
+        const rgb = dx === 1 ? [97, 166, 175] : [32, 64 - dx * 3, 74 - dx * 3];
+        image.data.set(rgb, (y * SIZE + x) * 3);
+      }
+    }
+  const index = createIconIndex();
+  const item = { id: 'first', shortName: 'Word', grid: original, width: 1, height: 1 };
+  addCatalogIcon(index, item);
+  const rect = { x: 0, y: 0, width: SIZE, height: SIZE, slotsWide: 1, slotsHigh: 1 };
+  const read = (checkDetails: boolean) => recognizeRegion(image, rect, index, { checkDetails });
+  const plain = read(false);
+  const clean = read(true);
+  expect(clean.candidates[0]!.artScore).toBeGreaterThan(plain.candidates[0]!.artScore);
+  expect(clean.corroborated).toBe(true);
+  addCatalogIcon(index, { ...item, id: 'second' });
+  expect(read(true).margin).toBe(0);
+  expect(read(true).corroborated).toBeUndefined();
 });

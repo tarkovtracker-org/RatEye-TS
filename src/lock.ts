@@ -65,7 +65,7 @@ export function hasLockOverlay(image: RgbImage, rect: GridCell): boolean {
 
 /** Pearson correlation on visible RGB components. Both vectors must be
  * centered again after removing the lock, even with normalized shards. */
-export function visibleArtScore(features: CellFeatures) {
+export function visibleArtScore(features: CellFeatures, frame = false) {
   const { artFine, slotsWide, slotsHigh } = features;
   const perSlot = artFinePx(slotsWide, slotsHigh);
   const width = slotsWide * perSlot;
@@ -77,7 +77,12 @@ export function visibleArtScore(features: CellFeatures) {
     const x = (pixel % width) + 0.5 - width / 2;
     // The excluded badge band is two template pixels taller than the label.
     const y = Math.floor(pixel / width) + 0.5 - height / 2 - bandOffset;
-    if (Math.max(Math.abs(x), Math.abs(y)) > perSlot * 0.16) visible.push(i);
+    if (
+      frame
+        ? Math.abs(x) < width / 2 - perSlot * 0.18
+        : Math.max(Math.abs(x), Math.abs(y)) > perSlot * 0.16
+    )
+      visible.push(i);
   }
   const mean = visible.reduce((sum, i) => sum + artFine[i]!, 0) / visible.length;
   const norm = Math.sqrt(visible.reduce((sum, i) => sum + (artFine[i]! - mean) ** 2, 0));

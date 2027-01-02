@@ -80,7 +80,7 @@ function ink(r: number, g: number, b: number): number {
   return Math.max(0, Math.min(1, (min - 90) / 100 - Math.max(0, max - min - 40) / 100));
 }
 /** The count band in native pixels: the cell's full inner width above its bottom border. */
-function band(image: RgbImage, cell: GridCell) {
+function band(image: RgbImage, cell: GridCell, green: boolean) {
   const scale = (cell.height - 1) / (cell.slotsHigh * TEMPLATE_SLOT_PX);
   const right = cell.x + cell.width - 1;
   const bottom = cell.y + cell.height - 1;
@@ -92,7 +92,11 @@ function band(image: RgbImage, cell: GridCell) {
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const i = ((top + y) * image.width + left + x) * 3;
-      map[y * width + x] = ink(image.data[i]!, image.data[i + 1]!, image.data[i + 2]!);
+      map[y * width + x] = (green ? greenInk : ink)(
+        image.data[i]!,
+        image.data[i + 1]!,
+        image.data[i + 2]!
+      );
     }
   }
   return { map, width, scale };
@@ -178,14 +182,26 @@ function glyphVector(map: Float32Array, width: number, box: Box): Float32Array {
   }
   return centred(out);
 }
-function readDigit(vector: Float32Array): string | undefined {
+function readDigit(
+  vector: Float32Array,
+  shape?: { openRight: boolean; lowerLoop: boolean }
+): string | undefined {
   const scores = TEMPLATES.map(({ digit, values }) => ({
     digit,
     score: values.reduce((sum, value, i) => sum + value * vector[i]!, 0),
   })).sort((a, b) => b.score - a.score);
-  const [best, next] = scores;
-  if (best!.score < MIN_DIGIT_SCORE || best!.score - next!.score < MIN_DIGIT_MARGIN) return;
-  return best!.digit;
+  // A nine closes the upper loop. Never promote a runner-up when the winner
+  // contradicts the silhouette.
+  const best = scores[0]!;
+  const next = scores.slice(1).find((s) => {
+    if (!shape?.openRight) return true;
+    if (best.digit === '5' && !shape.lowerLoop) return s.digit !== '9';
+    if (best.digit === '6' && shape.lowerLoop) return !['5', '8', '9'].includes(s.digit);
+    return true;
+  })!;
+
+  if (best.score < MIN_DIGIT_SCORE || best.score - next.score < MIN_DIGIT_MARGIN) return;
+  return best.digit;
 }
 /** The right-aligned run of digit-sized glyphs ending near the right border, if any. */
 function countRun(boxes: Box[], width: number, height: number, scale: number): Box[] {
@@ -207,15 +223,36 @@ function countRun(boxes: Box[], width: number, height: number, scale: number): B
  * "unclear" so the player enters it; art further left is ignored. Slots under 48 px are too
  * small to read reliably and are always "unclear".
  */
-export function readStackCount(image: RgbImage, cell: GridCell, markInCorner = false): StackCount {
+export function readStackCount(
+  image: RgbImage,
+  cell: GridCell,
+  markInCorner = false,
+  green = false
+): StackCount {
   if ((cell.height - 1) / cell.slotsHigh < MIN_SLOT_PX) return { kind: 'unclear' };
+
   if (markInCorner) return { kind: 'none' };
-  const { map, width, scale } = band(image, cell);
-  const boxes = components(map, width).filter((box) => box.pixels >= NOISE_PIXELS * scale);
+  const { map, width, scale } = band(image, cell, green);
+  const boxes = components(map, width).filter((box) => green || box.pixels >= NOISE_PIXELS * scale);
   const run = countRun(boxes, width, map.length / width, scale);
+
+  if (green && !run.length) return boxes.length ? { kind: 'unclear' } : { kind: 'none' };
   if (!run.length) return nearCorner(boxes, width, scale) ? { kind: 'unclear' } : { kind: 'none' };
   if (!isolated(run, boxes, map, width, scale)) return { kind: 'unclear' };
-  const digits = run.map((box) => readDigit(glyphVector(map, width, box)));
+  if (green && width - 1 - run.at(-1)!.x1 > 4 * scale) return { kind: 'unclear' };
+  if (green && !completeRun(run, boxes, scale)) return { kind: 'unclear' };
+  const digits = run.map((box) =>
+    readDigit(glyphVector(map, width, box), green ? strokeShape(map, width, box) : undefined)
+  );
+  // A clipped 3 can leave a stem with a full top bar. A 1 has a narrow flag.
+  if (
+    green &&
+    run.some(
+      (b, i) =>
+        digits[i] === '1' && map[b.y0 * width + b.x0]! > INK && map[b.y0 * width + b.x1]! > INK
+    )
+  )
+    return { kind: 'unclear' };
   if (digits.some((digit) => !digit || digit === '/') || digits[0] === '0')
     return { kind: 'unclear' };
   return { kind: 'number', value: Number(digits.join('')) };
@@ -245,4 +282,127 @@ function isolated(
       (box.x1 >= first.x0 - CLEAR_GAP * scale ||
         (onBaseline(box) && readDigit(glyphVector(map, width, box)) !== undefined))
   );
+}
+function greenInk(r: number, g: number, b: number) {
+  return g > r && r > b && g - r <= g * 0.36 && b < g * 0.35
+    ? Math.max(0, Math.min(1, (Math.min(g, g - b) - 50) / 125))
+    : 0;
+}
+
+// Green currency text is an isolated, continuous line. Reject even small
+// fragments elsewhere in the band instead of reading the surviving suffix.
+function completeRun(run: Box[], boxes: Box[], scale: number): boolean {
+  const first = run[0]!;
+  return (
+    boxes.length === run.length &&
+    run.every(
+      (b) =>
+        Math.abs(b.y0 - first.y0) <= scale &&
+        Math.abs(b.y1 - first.y1) <= scale &&
+        b.y0 > 0 &&
+        b.x1 - b.x0 + 1 >= 0.35 * (b.y1 - b.y0 + 1) &&
+        b.x1 - b.x0 + 1 <= 7 * scale
+    )
+  );
+}
+function openUpperRight(map: Float32Array, width: number, b: Box): boolean {
+  const h = b.y1 - b.y0 + 1;
+  if (h < 10) return false;
+  for (let y = b.y0 + Math.ceil(h * 0.18); y <= b.y0 + Math.floor(h * 0.36); y++) {
+    for (let x = Math.ceil((b.x0 + b.x1) / 2); x <= b.x1; x++)
+      if (map[y * width + x]! > 0.1) return false;
+  }
+  return true;
+}
+
+// Short season labels use the count font. Require a separate final word, with
+// two complete glyphs. The first has the opposing curves of an S.
+function labelEnd(image: RgbImage, cell: GridCell) {
+  const pitch = (cell.height - 1) / cell.slotsHigh;
+  const scale = pitch / TEMPLATE_SLOT_PX;
+  if (pitch < 80 || pitch > 260 || Math.abs((cell.width - 1) / cell.slotsWide - pitch) > 2) return;
+  const width = Math.round(24 * scale);
+  const height = Math.round(13 * scale);
+  const right = cell.x + cell.width - 1;
+  const map = new Float32Array(width * height);
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      const i = ((cell.y + y + 1) * image.width + right - width + x) * 3;
+      map[y * width + x] = ink(image.data[i]!, image.data[i + 1]!, image.data[i + 2]!);
+    }
+
+  const boxes = components(map, width)
+    .filter((b) => b.pixels > 2)
+    .sort((a, b) => b.x1 - a.x1);
+  return { map, width, scale, boxes };
+}
+export function seasonSuffix(image: RgbImage, cell: GridCell) {
+  const end = labelEnd(image, cell);
+  if (!end) return;
+  const { map, width, scale, boxes } = end;
+  const last = boxes.shift();
+  const s = boxes.shift();
+  if (!last || !s) return;
+  // Thin curved strokes can break across rows at small sizes.
+  while (boxes[0] && boxes[0].x1 >= s.x0) {
+    const part = boxes.shift()!;
+    extendBox(s, part.x0, part.y0);
+    extendBox(s, part.x1, part.y1);
+  }
+  const prefix = boxes[0];
+  if (!prefix || (s.x0 - prefix.x1) / scale < 4 || last.x0 <= s.x1 || width - last.x1 > 4 * scale)
+    return;
+  if (!digitSized(last, scale) || !digitSized(s, scale) || s.y0 !== last.y0 || s.y1 !== last.y1)
+    return;
+  const digit = readDigit(glyphVector(map, width, last));
+  const lit = (b: Box, x: number, y: number) =>
+    map[(b.y0 + Math.round(y * (b.y1 - b.y0))) * width + b.x0 + Math.round(x * (b.x1 - b.x0))]! >
+    INK;
+  if (digit !== '1' && digit !== '2') return;
+  // Exclude I, l and vertical rules: 1 has a rising left flag and a wide foot.
+  if (
+    digit === '1' &&
+    (!lit(last, 0, 0.12) || lit(last, 0, 0) || lit(last, 1, 0) || !lit(last, 1, 1))
+  )
+    return;
+  if (
+    !(lit(s, 0, 0.22) || lit(s, 0.2, 0.22)) ||
+    lit(s, 1, 0.22) ||
+    !(lit(s, 1, 0.78) || lit(s, 0.8, 0.78) || lit(s, 1, 0.67)) ||
+    lit(s, 0, 0.78)
+  )
+    return;
+  if (!lit(s, 0.5, 0) || !lit(s, 0.5, 1)) return;
+  return { season: Number(digit), offset: Math.round((width - prefix.x1) / scale) - 2 };
+}
+
+// In a pair of otherwise identical numeric labels, require an unbroken
+// left stroke around a closed lower loop. Five is open at the lower left,
+// eight and nine have an upper loop.
+export function terminalDigit(image: RgbImage, cell: GridCell) {
+  const end = labelEnd(image, cell);
+  if (!end) return;
+  const { boxes, map, width, scale } = end;
+  const last = boxes[0];
+  if (!last || !digitSized(last, scale) || width - last.x1 > 4 * scale || last.y0 === 0) return;
+  return readDigit(glyphVector(map, width, last), strokeShape(map, width, last));
+}
+function strokeShape(map: Float32Array, width: number, last: Box) {
+  return { openRight: openUpperRight(map, width, last), lowerLoop: lowerLoop(map, width, last) };
+}
+function lowerLoop(map: Float32Array, width: number, last: Box) {
+  const { x0, x1, y0, y1 } = last;
+  const center = Math.round((x0 + x1) / 2);
+  for (let y = y0 + 1; y < y1; y++) {
+    if (Math.max(map[y * width + x0]!, map[y * width + x0 + 1]!) <= INK) return false;
+  }
+  for (const fy of [0.6, 0.7, 0.8]) {
+    const y = y0 + Math.round(fy * (y1 - y0));
+    if (
+      map[y * width + center]! > INK ||
+      Math.max(map[y * width + x1]!, map[y * width + x1 - 1]!) <= INK
+    )
+      return false;
+  }
+  return [0.45, 1].every((fy) => map[(y0 + Math.round(fy * (y1 - y0))) * width + center]! > INK);
 }

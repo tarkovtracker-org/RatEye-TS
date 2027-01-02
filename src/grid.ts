@@ -9,6 +9,8 @@ export interface RgbImage {
   height: number;
 }
 export interface GridCell {
+  /** The viewport cuts off the bottom badge band. */
+  clippedBottom?: true;
   x: number;
   y: number;
   /** Both border lines included. */
@@ -775,6 +777,7 @@ function atLeast(segments: Segment[], length: number): Segment[] {
   return segments.filter((s) => s.to - s.from >= length);
 }
 function gridCandidates(
+  clippedBottom: boolean,
   verticalRuns: Segment[],
   horizontalRuns: Segment[],
   width: number,
@@ -799,10 +802,42 @@ function gridCandidates(
         }))
       );
   }
+  if (clippedBottom) {
+    const mask = new Uint8Array(horizontal.length);
+    // A scrolling viewport can end partway through the final slot. Project a
+    // continuous horizontal frame onto the next grid line, never more than
+    // the height of the badge band. Keep ordinary closed rectangles first.
+    for (const row of rows) {
+      mask.set(horizontal);
+      const ends = new Set<number>();
+      for (const run of horizontalRuns) {
+        if (run.to - run.from < 2 * pitch) continue;
+        const end = Math.round(row.offset + Math.ceil((run.position - row.offset) / pitch) * pitch);
+        if (
+          end - run.position <= pitch * 0.05 ||
+          end - run.position > pitch * 0.25 ||
+          end >= height
+        )
+          continue;
+        if (end < row.from || end > row.to + pitch * 10) continue;
+        mask.fill(1, end * width + run.from, end * width + run.to);
+        ends.add(end);
+      }
+      if (!ends.size) continue;
+      for (const column of columns) {
+        const extended = { ...row, to: Math.max(row.to, ...ends) };
+        for (const cell of cellsOnLattice(vertical, mask, width, height, pitch, column, extended)) {
+          if (cell.slotsWide < 2 || cell.slotsHigh < 2 || !ends.has(cell.y + cell.height - 1))
+            continue;
+          candidates.push({ cell: { ...cell, clippedBottom: true }, support: 0 });
+        }
+      }
+    }
+  }
   return candidates;
 }
 /** Finds items and empty slots; no visible grid produces an empty cell list. */
-export function detectGrid(image: RgbImage): GridDetection {
+export function detectGrid(image: RgbImage, options?: { clippedBottom?: boolean }): GridDetection {
   assertImage(image);
   const { width, height } = image;
   const stats = pixelStats(image);
@@ -830,7 +865,7 @@ export function detectGrid(image: RgbImage): GridDetection {
   return {
     pitch,
     cells: keepCandidates(
-      gridCandidates(verticalRuns, horizontalRuns, width, height, pitch),
+      gridCandidates(!!options?.clippedBottom, verticalRuns, horizontalRuns, width, height, pitch),
       pitch
     ),
   };

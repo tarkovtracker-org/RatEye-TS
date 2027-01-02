@@ -109,3 +109,17 @@ describe('found-in-raid checkmark detection', () => {
     expect(detectFirMark(image, cell)).toBe(false);
   });
 });
+
+it('finds a tick over a bright upper-left edge without accepting the edge alone', () => {
+  const { image, cell } = cellImage(63);
+  const edge = () => {
+    for (let y = 48; y < 55; y++)
+      for (let x = 47; x < 57; x++) shade(image, x, y, image.data[(y * 64 + x) * 3]! + 130);
+  };
+  edge();
+  expect(detectFirMark(image, cell)).toBe(false);
+  image.data.fill(BACKGROUND);
+  paintMark(image, 63);
+  edge();
+  expect(detectFirMark(image, cell)).toBe(true);
+});

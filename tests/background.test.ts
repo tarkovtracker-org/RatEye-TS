@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { addCatalogIcon, createIconIndex, recognizeRegion, type RgbImage } from '../src/index.js';
 import { rotateClockwise } from '../src/features.js';
-import { rerankBlueBackground } from '../src/background.js';
+import { hasWishlistFrame, rerankBlueBackground } from '../src/background.js';
 
 function icon(left: number[], right = left, width = 64): RgbImage {
   const height = 64;
@@ -13,8 +13,7 @@ function icon(left: number[], right = left, width = 64): RgbImage {
     }
   }
   for (let y = 4; y < 10; y++) {
-    for (let x = width - 25; x < width - 4; x += 4)
-      data.set([225, 225, 225], (y * width + x) * 3);
+    for (let x = width - 25; x < width - 4; x += 4) data.set([225, 225, 225], (y * width + x) * 3);
   }
   return { width, height, data };
 }
@@ -122,4 +121,13 @@ describe('optional background evidence', () => {
       ],
     });
   });
+});
+it('requires both illuminated edges, independent of a plain blue background', () => {
+  const image = icon(blue);
+  const rect = { x: 0, y: 0, width: 64, height: 64, slotsWide: 1, slotsHigh: 1 };
+  expect(hasWishlistFrame(image, rect)).toBe(false);
+  for (const x of [1, 61]) {
+    for (let y = 1; y < 63; y++) image.data.set([80, 140, 148], (y * 64 + x) * 3);
+    expect(hasWishlistFrame(image, rect)).toBe(x === 61);
+  }
 });
