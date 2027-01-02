@@ -43,8 +43,8 @@ export interface RegionRecognition {
   backgroundReranked?: true;
 }
 
-const stackValue = (count: StackCount): number | null => {
-  if (count.kind === 'none') return 1;
+const stackValue = (count: StackCount, allowImplicitOne = true): number | null => {
+  if (count.kind === 'none') return allowImplicitOne ? 1 : null;
   return count.kind === 'number' ? count.value : null;
 };
 
@@ -161,7 +161,9 @@ export function recognizeRegion(
       : stackValue(
           green && green.kind !== 'none'
             ? green
-            : readStackCount(image, rect, fir && mark.lift <= 2)
+            : readStackCount(image, rect, fir && mark.lift <= 2),
+          // A currency amount can vanish entirely in a degraded capture. Do not infer one.
+          !currency
         ),
   };
 }
