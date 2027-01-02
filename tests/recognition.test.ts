@@ -504,3 +504,41 @@ describe('partial inventory evidence', () => {
     expect(best.textScore).toBeLessThan(0.93);
   });
 });
+
+it('recovers a clipped grid row only with a continuous viewport frame and an opt-in', () => {
+  const pitch = 84;
+  const target = grid(pitch);
+  const x = 8 + pitch * 4;
+  const y = 8 + pitch * 4;
+  const right = 8 + pitch * 8;
+  const bottom = 8 + pitch * 6;
+  line(target, x + 1, y + 1, right - 1, bottom, 24);
+  line(target, x, bottom - 12, right, bottom - 12, 155);
+  const clipped = () =>
+    detectGrid(target, { clippedBottom: true }).cells.filter((c) => c.clippedBottom);
+  expect(detectGrid(target).cells.some((c) => c.clippedBottom)).toBe(false);
+  expect(clipped()).toContainEqual({
+    x,
+    y,
+    width: 4 * pitch + 1,
+    height: pitch * 2 + 1,
+    slotsWide: 4,
+    slotsHigh: 2,
+    clippedBottom: true,
+  });
+  line(target, x, bottom - 12, right, bottom - 12, 24);
+  expect(clipped()).toEqual([]);
+});
+
+describe('currency quantity confirmation', () => {
+  it('does not assume one when no readable currency amount remains', () => {
+    const target = icon();
+    const index = createIconIndex();
+    add(index, 'currency', target);
+    const rect = { x: 0, y: 0, width: target.width, height: target.height, slotsWide: 1, slotsHigh: 1 };
+    const ordinary = recognizeRegion(target, rect, index);
+    expect(ordinary.candidates[0]?.itemId).toBe('currency');
+    expect(ordinary.stack).toBe(1);
+    expect(recognizeRegion(target, rect, index, { currencyIds: new Set(['currency']) }).stack).toBeNull();
+  });
+});

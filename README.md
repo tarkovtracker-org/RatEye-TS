@@ -50,7 +50,7 @@ the art is rescored over smaller and offset placements of the same cell. Only th
 and only if its art then matches (0.95) and leads every other item at any placement by 0.2.
 `result.iconPlaced` marks such readings. The label score is unchanged. Readings with a weak
 label, such as blurred or strongly compressed text, and padlocked cells are left as they were.
-Omit the option to retain the original behavior. Omit the option to retain the original behavior.
+Omit the option to retain the original behavior.
 
 The initial implementation comes from TarkovTracker’s stash scanner and includes MIT-licensed code adapted from Cultist Circle. See [LICENSE](LICENSE) and [third-party notices](THIRD-PARTY-NOTICES.txt). Native RatEye is the Windows accuracy reference. Compare both engines on the same labeled screenshots before changing recognition thresholds or adding new matching paths.
 
@@ -63,3 +63,19 @@ compares it across template widths. Use it for items whose footprint differs fro
 picture, and pass only templates of items that can change size. It returns every ID drawn with the
 winning label, or nothing when the reading is weak or another label is close. A result is a
 suggestion: keep it in manual review.
+
+## Optional second readings
+
+Use `checkDetails` for uncertain cells. It can mask a bright wishlist rim or a rotated label,
+compare local artwork gradients, or cross-check the printed word or final digit. A
+`corroborated` result applies to the first candidate and only the supplied templates. Check for
+missing rivals in the catalog before accepting it. A placed icon needs independent word evidence
+and a complete single-slot catalog. Color reranking and padlocks never receive this signal.
+Pass `currencyIds` to enable green amounts for known currency items. Incomplete glyphs or
+conflicting evidence leave the amount unreadable.
+
+`matchSeasonLabel` reads a separate S1 or S2 suffix on large slots and compares the remaining name
+and artwork with the index. The host must verify the document family and map the season to a real ID.
+With `detectGrid(image, { clippedBottom: true })`, additional multi-slot rectangles may be proposed
+where the viewport cuts off the bottom of a row. Verify their dimensions against art and text.
+Recognition reports no FIR evidence or count for these rectangles.

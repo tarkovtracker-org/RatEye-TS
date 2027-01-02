@@ -26,3 +26,4 @@ export {
 } from './matcher.js';
 export { recognizeRegion, type RegionRecognition } from './recognize.js';
 export type { ObservedBackgroundColor, ScanContext } from './background.js';
+export { matchSeasonLabel } from './matcher.js';
