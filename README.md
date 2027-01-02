@@ -42,7 +42,15 @@ outside the padlock against same-size templates, including rotated ones, using
 existing version 2 shards. FIR and quantity use the original pixels. Keep the
 usual review rules for ambiguous candidates. A lock alone gives no identity
 or confidence bonus. A locked cell gets no second hover-cleaned reading,
-because the cleanup would also erase its dimmed label. Omit the option to retain the original behavior.
+because the cleanup would also erase its dimmed label.
+
+Pass `{ iconPlacement: true }` to handle icons the game draws smaller or off-centre compared
+with their catalog picture. It applies when the first reading's label fits but its art does not:
+the art is rescored over smaller and offset placements of the same cell. Only that item can gain,
+and only if its art then matches (0.95) and leads every other item at any placement by 0.2.
+`result.iconPlaced` marks such readings. The label score is unchanged. Readings with a weak
+label, such as blurred or strongly compressed text, and padlocked cells are left as they were.
+Omit the option to retain the original behavior. Omit the option to retain the original behavior.
 
 The initial implementation comes from TarkovTracker’s stash scanner and includes MIT-licensed code adapted from Cultist Circle. See [LICENSE](LICENSE) and [third-party notices](THIRD-PARTY-NOTICES.txt). Native RatEye is the Windows accuracy reference. Compare both engines on the same labeled screenshots before changing recognition thresholds or adding new matching paths.
 

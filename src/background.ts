@@ -5,6 +5,8 @@ import type { CellMatch, CellResult } from './matcher.js';
 export interface ScanContext {
   /** Correct dim labels and occluded artwork on striped, padlocked cells. */
   lockOverlay?: boolean;
+  /** Retry the art of a poorly fitting first reading at smaller and offset placements. */
+  iconPlacement?: boolean;
   /** Catalog background colors keyed by item ID. */
   backgroundColors?: ReadonlyMap<string, string>;
 }
