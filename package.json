@@ -1,6 +1,6 @@
 {
   "name": "@tarkovtracker/rateye-ts",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Local item recognition for Escape from Tarkov inventory images",
   "license": "GPL-3.0-only",
   "type": "module",

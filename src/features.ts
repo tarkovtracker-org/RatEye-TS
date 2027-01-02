@@ -170,7 +170,7 @@ export function stashFeatureDot(a: Float32Array, b: FeatureVector): number {
   for (let i = 0; i < a.length; i++) sum += a[i]! * values[i]!;
   return sum * scale;
 }
-function artFeature(
+export function artFeature(
   image: RgbImage,
   left: number,
   top: number,

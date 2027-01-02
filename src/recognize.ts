@@ -9,15 +9,20 @@ import { cellFeatures, textFeature, type CellFeatures } from './features.js';
 import { detectFirMark, matchFirMark } from './firMark.js';
 import type { GridCell, RgbImage } from './grid.js';
 import {
+  combinedScore,
   matchCell,
   matchRegionFeatures,
   rankMatches,
   type CellMatch,
+  type CellResult,
   type IconIndex,
 } from './matcher.js';
+import { placedArtScore, wantsPlacement } from './framing.js';
 import { readStackCount, type StackCount } from './stackCount.js';
 
 export interface RegionRecognition {
+  /** The first candidate's art was scored at a corrected size or position. */
+  iconPlaced?: true;
   /** The striped padlock correction was applied. This conveys no item identity. */
   lockOverlay?: true;
   empty: boolean;
@@ -44,6 +49,23 @@ function restoreLabel(features: CellFeatures, image: RgbImage, rect: GridCell): 
   const label = textFeature(image, x, y, width, height, slotsHigh, features.textWidth, 1.8);
   features.text = label.vector;
   features.textInk = label.ink;
+}
+
+/** Rescores the art of the first reading where the game's drawing of it actually is. */
+function placeFirst(
+  image: RgbImage,
+  rect: GridCell,
+  index: IconIndex,
+  result: CellResult
+): CellResult {
+  const [first, ...others] = result.matches;
+  // A reading that already scores and leads clearly needs no second look.
+  if (!wantsPlacement(first) || (first.score >= 0.72 && result.margin >= 0.08)) return result;
+  const templates = index.bySize.get(`${rect.slotsWide}x${rect.slotsHigh}`) ?? [];
+  const artScore = placedArtScore(image, rect, templates, first);
+  if (artScore === undefined) return result;
+  const score = combinedScore(artScore, first.textScore);
+  return rankMatches([{ ...first, artScore, score }, ...others]);
 }
 
 /** Recognize an item in an automatically detected or manually selected grid region. */
@@ -75,6 +97,9 @@ export function recognizeRegion(
     const alternative = matchCell(clean, index);
     matched = rankMatches([...matched.matches, ...alternative.matches]);
   }
+  const placed = context?.iconPlacement && !locked ? placeFirst(image, rect, index, matched) : matched;
+  const adjusted = placed !== matched;
+  matched = placed;
   if (matched.empty) {
     return {
       empty: true,
@@ -92,6 +117,7 @@ export function recognizeRegion(
   return {
     empty: false,
     ...(locked && { lockOverlay: true as const }),
+    ...(adjusted && { iconPlaced: true as const }),
     candidates: ranked.matches,
     margin: ranked.margin,
     ...(backgroundColor && { backgroundColor }),

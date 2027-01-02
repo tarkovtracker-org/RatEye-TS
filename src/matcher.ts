@@ -188,12 +188,16 @@ function scoreTemplate(
     rotated: template.rotated,
     artScore,
     textScore,
-    // Give a clear label or art match partial credit when the other band is obscured.
-    score: Math.max(
-      ART_WEIGHT * artScore + TEXT_WEIGHT * textScore,
-      Math.max(artScore, textScore) >= 0.85 ? 0.75 * Math.max(artScore, textScore) : -1
-    ),
+    score: combinedScore(artScore, textScore),
   };
+}
+/** A clear label or art match earns partial credit when the other band is obscured. */
+export function combinedScore(artScore: number, textScore: number): number {
+  const best = Math.max(artScore, textScore);
+  return Math.max(
+    ART_WEIGHT * artScore + TEXT_WEIGHT * textScore,
+    best >= 0.85 ? 0.75 * best : -1
+  );
 }
 function distinctMatches(matches: CellMatch[]): CellMatch[] {
   const seen = new Set<string>();
