@@ -1,4 +1,4 @@
-import { artCoarsePx, artFeature, artFinePx, stashFeatureDot } from './features.js';
+import { artFeature, artFinePx, stashFeatureDot } from './features.js';
 import type { GridCell, RgbImage } from './grid.js';
 import type { CellMatch, IconTemplate } from './matcher.js';
 
@@ -11,8 +11,6 @@ const SCALES = [0.9, 0.92, 0.94, 0.96, 1, 1.04];
 const SHIFTS_X = [-4, -2, 0, 2];
 const SHIFTS_Y = [-4, -2, 0, 3, 5];
 const REFERENCE_SLOT_PX = 84;
-/** A rival needs fine art within MIN_LEAD of MIN_ART; coarse art this low cannot reach that. */
-const RIVAL_COARSE = 0.6;
 /** Art this close after placement is the same picture. */
 const MIN_ART = 0.95;
 /** And no other item may come near it at any placement, so look-alikes are never settled here. */
@@ -43,43 +41,45 @@ function artAt(image: RgbImage, r: GridCell, perSlot: number): Float32Array {
   return artFeature(image, r.x, r.y, r.width, r.height, r.slotsWide, r.slotsHigh, perSlot).vector;
 }
 
-/** The best fine art score of each template's item over all placements. */
+/** The best fine art score of the given templates over all placements. */
 function bestArt(
   image: RgbImage,
   views: GridCell[],
   rect: GridCell,
-  templates: Iterable<IconTemplate>
-): Map<string, number> {
+  templates: IconTemplate[]
+): number {
   const fine = artFinePx(rect.slotsWide, rect.slotsHigh);
-  const best = new Map<string, number>();
+  let best = -1;
   for (const view of views) {
     const art = artAt(image, view, fine);
     for (const template of templates) {
-      const score = stashFeatureDot(art, template.features.artFine);
-      if (score > (best.get(template.itemId) ?? -1)) best.set(template.itemId, score);
+      best = Math.max(best, stashFeatureDot(art, template.features.artFine));
     }
   }
   return best;
 }
 
-/** Other items whose coarse art comes anywhere near at some placement. */
-function rivalTemplates(
+/**
+ * True when some other item's art reaches `limit` at some placement. Every template of this size
+ * is compared at full resolution: coarse art cannot rule one out, because pictures that differ
+ * only in fine detail, or only at coarse scale, disagree between the two resolutions.
+ */
+function hasRival(
   image: RgbImage,
   views: GridCell[],
   rect: GridCell,
   templates: IconTemplate[],
-  itemId: string
-): Set<IconTemplate> {
-  const coarse = artCoarsePx(rect.slotsWide, rect.slotsHigh);
-  const rivals = new Set<IconTemplate>();
-  for (const view of views) {
-    const art = artAt(image, view, coarse);
-    for (const template of templates) {
-      if (template.itemId === itemId || rivals.has(template)) continue;
-      if (stashFeatureDot(art, template.features.artCoarse) >= RIVAL_COARSE) rivals.add(template);
-    }
-  }
-  return rivals;
+  itemId: string,
+  limit: number
+): boolean {
+  const fine = artFinePx(rect.slotsWide, rect.slotsHigh);
+  return views.some((view) => {
+    const art = artAt(image, view, fine);
+    return templates.some(
+      (template) =>
+        template.itemId !== itemId && stashFeatureDot(art, template.features.artFine) > limit
+    );
+  });
 }
 
 /** Whether the first reading is worth placing: a readable label but art that does not fit. */
@@ -100,9 +100,8 @@ export function placedArtScore(
   const views = placements(image, rect);
   // The leading item is checked first: most readings stop here, without touching the catalog.
   const own = templates.filter((template) => template.itemId === match.itemId);
-  const score = bestArt(image, views, rect, own).get(match.itemId) ?? 0;
+  const score = bestArt(image, views, rect, own);
   if (score < MIN_ART) return undefined;
-  const rivals = rivalTemplates(image, views, rect, templates, match.itemId);
-  const rival = Math.max(-1, ...bestArt(image, views, rect, rivals).values());
-  return score - rival >= MIN_LEAD ? score : undefined;
+  const crowded = hasRival(image, views, rect, templates, match.itemId, score - MIN_LEAD);
+  return crowded ? undefined : score;
 }

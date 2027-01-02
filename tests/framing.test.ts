@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { cellFeatures, stashFeatureDot } from '../src/features.js';
+import { placedArtScore } from '../src/framing.js';
 import { addCatalogIcon, createIconIndex, recognizeRegion, type RgbImage } from '../src/index.js';
 
 const SIZE = 64;
@@ -75,6 +77,40 @@ describe('icons drawn smaller or off-centre', () => {
     const image = drawn(target, 0.92, 2, 3);
     const twins = { target, twin: withLabel(art(11)) };
     expect(scan(image, twins)).toEqual(scan(image, twins, false));
+  });
+
+  it('finds a rival that only looks alike at full resolution', () => {
+    // A shared checker, one square per fine art pixel, vanishes in coarse art. What is left
+    // there is shading, which the two items have the opposite way round.
+    const shaded = (side: number) => {
+      const image = art(11);
+      for (let y = LABEL_ROWS; y < SIZE; y++) {
+        for (let x = 0; x < SIZE; x++) {
+          const checker = (Math.floor((x - 1) / (62 / 16)) + Math.floor((y - 14) / (34 / 9))) % 2;
+          const value = 70 + checker * 120 + (x < SIZE / 2 ? side : -side) * 6;
+          image.data.fill(value, (y * SIZE + x) * 3, (y * SIZE + x) * 3 + 3);
+        }
+      }
+      return withLabel(image);
+    };
+    const items = { target: shaded(1), rival: shaded(-1) };
+    const features = (image: RgbImage) => cellFeatures(image, 0, 0, SIZE, SIZE, 1, 1);
+    const alike = (key: 'artCoarse' | 'artFine') =>
+      stashFeatureDot(features(items.target)[key], features(items.rival)[key]);
+    expect(alike('artFine')).toBeGreaterThan(0.75);
+    expect(alike('artCoarse')).toBeLessThan(0.6);
+    // Asked of the placement step itself: such fine detail is too sharp to survive a shifted scan.
+    const index = createIconIndex();
+    for (const [id, grid] of Object.entries(items)) {
+      addCatalogIcon(index, { id, shortName: 'Word', grid, width: 1, height: 1 });
+    }
+    const templates = index.bySize.get('1x1')!;
+    const rect = { x: 0, y: 0, width: SIZE, height: SIZE, slotsWide: 1, slotsHigh: 1 };
+    const match = { itemId: 'target', shortName: 'Word', rotated: false, score: 0.6 };
+    const reading = { ...match, artScore: 0.5, textScore: 0.9 };
+    const placed = (list: typeof templates) => placedArtScore(items.target, rect, list, reading);
+    expect(placed(templates.filter((t) => t.itemId === 'target'))).toBeGreaterThan(0.95);
+    expect(placed(templates)).toBeUndefined();
   });
 
   it('does not place art under a label that does not support the item', () => {
